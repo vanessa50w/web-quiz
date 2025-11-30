@@ -51,4 +51,10 @@ class User extends Authenticatable
     {
         return $this->hasMany(QuizAttempt::class);
     }
+
+    // Relacionamento: O usuário pode criar vários quizzes
+    public function quizzes()
+    {
+        return $this->hasMany(Quiz::class);
+    }
 }

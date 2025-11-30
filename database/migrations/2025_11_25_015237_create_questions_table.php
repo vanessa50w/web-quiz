@@ -13,7 +13,16 @@ return new class extends Migration
     {
         Schema::create('questions', function (Blueprint $table) {
             $table->id();
-            $table->text('statement'); 
+            
+            // A pergunta agora pertence a um Quiz!
+            $table->foreignId('quiz_id')->constrained()->onDelete('cascade');
+            
+            $table->text('statement');
+            
+            // Configurações individuais por pergunta (Seu requisito)
+            $table->integer('time_limit')->default(20); // Tempo em segundos
+            $table->integer('points')->default(1000);   // Pontos se acertar
+            
             $table->timestamps();
         });
     }

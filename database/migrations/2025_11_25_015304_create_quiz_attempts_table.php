@@ -13,12 +13,17 @@ return new class extends Migration
     {
         Schema::create('quiz_attempts', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('user_id')->constrained()->onDelete('cascade'); 
-            $table->integer('score'); 
+            $table->foreignId('user_id')->constrained()->onDelete('cascade');
+            
+            // NOVO: Precisamos saber qual quiz foi jogado para gerar o ranking dele
+            $table->foreignId('quiz_id')->constrained()->onDelete('cascade');
+            
+            $table->integer('score');
             $table->integer('total_time');
             $table->timestamps();
 
-            $table->index(['score', 'total_time']);
+            // Índice para o ranking ficar rápido
+            $table->index(['quiz_id', 'score', 'total_time']);
         });
     }
 

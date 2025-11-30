@@ -63,7 +63,7 @@ const handleLogin = async () => {
     await axios.post('/login', form);
     
     // 2. Se der certo, manda para o jogo!
-    window.location.href = '/quiz';
+    window.location.href = '/dashboard';
 
   } catch (error) {
     console.error(error);

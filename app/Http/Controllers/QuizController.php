@@ -2,76 +2,107 @@
 
 namespace App\Http\Controllers;
 
+use Illuminate\Http\Request;
+use App\Models\Quiz; // Importante
 use App\Models\Question;
 use App\Models\Option;
 use App\Models\QuizAttempt;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class QuizController extends Controller
 {
-    // 1. INICIAR O JOGO
-    public function start()
+    // 1. INICIAR O JOGO (CORRIGIDO)
+    public function start($id)
     {
-        // Pega 10 perguntas aleatórias com suas opções
-        // 'makeHidden' esconde o campo 'is_correct' para o usuário não ver a resposta no inspecionar elemento
-        $questions = Question::with('options')->inRandomOrder()->take(10)->get();
+        $quiz = \App\Models\Quiz::findOrFail($id);
+
+        $questions = $quiz->questions()
+            ->with('options')
+            ->inRandomOrder()
+            ->take(10)
+            ->get();
         
-        // Esconde a resposta certa do frontend (Segurança)
         $questions->each(function ($q) {
             $q->options->makeHidden('is_correct');
         });
 
-        return response()->json($questions);
+        return response()->json([
+            'quiz_title' => $quiz->title,
+            'questions' => $questions
+        ]);
     }
 
-    // 2. ENVIAR RESPOSTAS E CORRIGIR (SUBMIT)
+    // ... (Mantenha os métodos submit e ranking como estão)
+    // Vou colar o submit aqui só para garantir que você tenha o arquivo completo se quiser substituir tudo
+
     public function submit(Request $request)
     {
-        // O Front envia: { time_spent: 120, answers: [{question_id: 1, option_id: 2}, ...] }
-        $userAnswers = $request->input('answers');
-        $totalTime = $request->input('time_spent');
+        $userAnswers = $request->input('answers'); 
         
-        $score = 0;
+        $totalScore = 0;
         $correctCount = 0;
         $wrongCount = 0;
+        // Variável para guardar o ID do quiz jogado
+        $quizId = null;
 
         foreach ($userAnswers as $answer) {
-            // Busca a opção escolhida no banco para ver se é a correta
+            $question = Question::find($answer['question_id']);
             $option = Option::find($answer['option_id']);
             
-            if ($option && $option->is_correct) {
-                $score += 10; // 10 pontos por acerto
+            if ($question) {
+                // Captura o ID do quiz para salvar no histórico depois
+                $quizId = $question->quiz_id;
+            }
+
+            if ($question && $option && $option->is_correct) {
                 $correctCount++;
+                
+                // Lógica de Pontuação Dinâmica
+                $timeTaken = $answer['time_taken'];
+                $timeLimit = $question->time_limit;
+                $basePoints = $question->points;
+                
+                $safeZone = $timeLimit * 0.15;
+
+                if ($timeTaken <= $safeZone) {
+                    $points = $basePoints;
+                } else {
+                    $overtime = $timeTaken - $safeZone;
+                    $penaltyPerSecond = $basePoints * 0.05;
+                    $totalPenalty = $overtime * $penaltyPerSecond;
+                    $points = max(0, $basePoints - $totalPenalty);
+                }
+                
+                $totalScore += (int) $points;
             } else {
                 $wrongCount++;
             }
         }
 
-        // Salva o resultado no banco (Tabela quiz_attempts)
-        $attempt = QuizAttempt::create([
-            'user_id' => Auth::id(), // Pega o ID do usuário logado
-            'score' => $score,
-            'total_time' => $totalTime
-        ]);
+        // Salva o resultado vinculado ao Quiz correto
+        if ($quizId) {
+            QuizAttempt::create([
+                'user_id' => Auth::id(),
+                'quiz_id' => $quizId, // <--- Importante para o Ranking por Quiz
+                'score' => $totalScore,
+                'total_time' => collect($userAnswers)->sum('time_taken')
+            ]);
+        }
 
         return response()->json([
             'message' => 'Quiz finalizado!',
             'results' => [
-                'score' => $score,
+                'score' => $totalScore,
                 'correct' => $correctCount,
                 'wrong' => $wrongCount,
-                'time' => $totalTime
             ]
         ]);
     }
 
-    // 3. OBTER O RANKING
     public function ranking()
     {
-        // Busca os 10 melhores resultados
-        // Critério: Maior pontuação primeiro, Menor tempo de desempate
-        $ranking = QuizAttempt::with('user') // Traz o nome do usuário junto
+        // Ranking Geral (Top 10 de todos os tempos)
+        $ranking = QuizAttempt::with('user')
             ->orderByDesc('score')
             ->orderBy('total_time')
             ->take(10)

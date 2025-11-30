@@ -10,19 +10,38 @@
       <div class="text-4xl mb-4">😕</div>
       <h2 class="text-xl font-bold text-red-500 mb-2">Ops! Algo deu errado.</h2>
       <p class="text-gray-600 mb-6">{{ error }}</p>
-      <button @click="fetchQuestions" class="px-6 py-2 bg-purple-600 text-white rounded-lg">Tentar Novamente</button>
+      <button @click="goToDashboard" class="px-6 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 font-bold">
+        Voltar ao Dashboard
+      </button>
     </div>
 
     <div v-else-if="!isFinished && currentQuestion" class="w-full max-w-md">
       
       <div class="flex justify-between items-center mb-6 px-2">
-        <h1 class="text-xl font-bold text-purple-700">Quiz Master</h1>
-        <Timer ref="timerRef" />
+        <div class="flex items-center gap-3">
+          <h1 class="text-xl font-bold text-purple-700">Quiz Master</h1>
+          
+          <button 
+            @click="quitQuiz" 
+            class="text-[10px] font-bold text-red-400 hover:text-red-600 border border-red-200 px-2 py-1 rounded hover:bg-red-50 transition uppercase tracking-wider"
+          >
+            Sair
+          </button>
+        </div>
+        
+        <div class="flex items-center gap-2 px-4 py-2 rounded-full bg-white shadow-sm border" 
+             :class="timeLeft <= 5 ? 'border-red-500 text-red-600 animate-pulse' : 'border-purple-100 text-purple-700'">
+          <span class="text-lg">⏱️</span>
+          <span class="font-mono text-xl font-bold">{{ timeLeft }}s</span>
+        </div>
       </div>
 
-      <div class="flex justify-between text-gray-500 text-xs font-bold uppercase tracking-widest mb-2 px-1">
-        <span>Questão {{ currentQuestionIndex + 1 }}</span>
-        <span>{{ questions.length }} Total</span>
+      <div class="w-full bg-gray-200 rounded-full h-1.5 mb-6 overflow-hidden">
+        <div 
+          class="h-full transition-all duration-1000 ease-linear"
+          :class="timeLeft <= 5 ? 'bg-red-500' : 'bg-purple-500'"
+          :style="{ width: (timeLeft / currentQuestion.time_limit * 100) + '%' }"
+        ></div>
       </div>
 
       <QuizCard 
@@ -60,63 +79,106 @@
         Calculando sua nota...
       </div>
 
-      <a href="/" class="block w-full py-4 bg-gray-800 text-white rounded-xl font-bold hover:bg-black transition">
-        Voltar ao Dashboard
-      </a>
+      <div class="flex flex-col gap-3">
+        <button @click="goToDashboard" class="block w-full py-4 bg-gray-800 text-white rounded-xl font-bold hover:bg-black transition">
+          Voltar ao Dashboard
+        </button>
+      </div>
     </div>
 
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch, onUnmounted } from 'vue';
 import axios from 'axios';
 import QuizCard from '../components/QuizCard.vue';
-import Timer from '../components/Timer.vue';
 
-// Estado
 const questions = ref([]);
 const currentQuestionIndex = ref(0);
 const userAnswers = ref([]);
 const isFinished = ref(false);
 const loading = ref(true);
 const error = ref(null);
-const timerRef = ref(null);
-const finalResults = ref(null); // Guarda o retorno do backend
+const finalResults = ref(null);
 
-// Computada: Pergunta atual
+// --- LÓGICA DE TEMPO ---
+const questionStartTime = ref(0);
+const timeLeft = ref(0);
+let timerInterval = null;
+
+const urlParams = new URLSearchParams(window.location.search);
+const quizId = urlParams.get('id');
+
 const currentQuestion = computed(() => questions.value[currentQuestionIndex.value]);
 
-// 1. BUSCAR PERGUNTAS DA API (Ao carregar a tela)
+// Monitora a mudança de pergunta para reiniciar o timer
+watch(currentQuestion, (newVal) => {
+  if (newVal) {
+    startTimer(newVal.time_limit);
+  }
+});
+
+const startTimer = (seconds) => {
+  if (timerInterval) clearInterval(timerInterval);
+  
+  timeLeft.value = seconds;
+  questionStartTime.value = Date.now();
+
+  timerInterval = setInterval(() => {
+    if (timeLeft.value > 0) {
+      timeLeft.value--;
+    } else {
+      handleTimeout();
+    }
+  }, 1000);
+};
+
+const handleTimeout = () => {
+  clearInterval(timerInterval);
+  submitAnswer(null, currentQuestion.value.time_limit);
+  goToNextOrFinish();
+};
+
 const fetchQuestions = async () => {
-  loading.value = true;
-  error.value = null;
+  if (!quizId) {
+    error.value = "Nenhum quiz selecionado.";
+    loading.value = false;
+    return;
+  }
+
   try {
-    const response = await axios.get('/api/quiz/start');
-    questions.value = response.data;
+    const res = await axios.get(`/api/quiz/${quizId}/start`);
+    questions.value = res.data.questions || res.data;
     
-    if (questions.value.length === 0) {
-      error.value = "Nenhuma pergunta encontrada no banco de dados. Rode o seeder!";
+    if (questions.value.length > 0) {
+      startTimer(questions.value[0].time_limit);
     }
+    
   } catch (err) {
-    console.error(err);
-    error.value = "Erro ao carregar perguntas. Você está logado?";
-    // Se der erro de auth (401), manda pro login
-    if (err.response && err.response.status === 401) {
-      window.location.href = '/login';
-    }
+    error.value = "Erro ao carregar o quiz. Verifique se ele tem perguntas.";
   } finally {
     loading.value = false;
   }
 };
 
-// 2. AVANÇAR
 const handleNext = (selectedOptionId) => {
+  clearInterval(timerInterval);
+  const timeNow = Date.now();
+  const timeTaken = (timeNow - questionStartTime.value) / 1000;
+  submitAnswer(selectedOptionId, timeTaken);
+  goToNextOrFinish();
+};
+
+const submitAnswer = (optionId, timeTaken) => {
   userAnswers.value.push({
     question_id: currentQuestion.value.id,
-    option_id: selectedOptionId
+    option_id: optionId,
+    time_taken: timeTaken
   });
+};
 
+const goToNextOrFinish = () => {
   if (currentQuestionIndex.value < questions.value.length - 1) {
     currentQuestionIndex.value++;
   } else {
@@ -124,30 +186,38 @@ const handleNext = (selectedOptionId) => {
   }
 };
 
-// 3. FINALIZAR E ENVIAR PARA API
 const finishQuiz = async () => {
-  // Pega o tempo do componente filho
-  const timeSpent = timerRef.value ? timerRef.value.seconds : 0;
   isFinished.value = true;
+  clearInterval(timerInterval);
+  loading.value = true;
 
   try {
-    // Envia tudo para o backend corrigir
-    const response = await axios.post('/api/quiz/submit', {
-      answers: userAnswers.value,
-      time_spent: timeSpent
+    const res = await axios.post('/api/quiz/submit', {
+      answers: userAnswers.value
     });
-
-    // Guarda o resultado oficial que veio do servidor
-    finalResults.value = response.data.results;
-    
+    finalResults.value = res.data.results;
   } catch (err) {
-    console.error("Erro ao salvar resultado", err);
-    alert("Erro ao salvar sua pontuação. Verifique o console.");
+    alert("Erro ao enviar respostas.");
+  } finally {
+    loading.value = false;
   }
 };
 
-// Inicia tudo ao montar
-onMounted(() => {
-  fetchQuestions();
+// Função para Voltar ao Dashboard
+const goToDashboard = () => {
+  window.location.href = '/dashboard';
+};
+
+// Função para SAIR no meio do jogo
+const quitQuiz = () => {
+  if(confirm("Tem certeza que deseja sair? Seu progresso será perdido.")) {
+    goToDashboard();
+  }
+};
+
+onMounted(fetchQuestions);
+
+onUnmounted(() => {
+  if (timerInterval) clearInterval(timerInterval);
 });
 </script>

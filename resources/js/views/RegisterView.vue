@@ -74,7 +74,7 @@ const handleRegister = async () => {
     
     // 2. Se deu certo, o Laravel já loga automático.
     // Então mandamos direto para o Quiz!
-    window.location.href = '/quiz';
+    window.location.href = '/dashboard';
 
   } catch (error) {
     console.error(error);
