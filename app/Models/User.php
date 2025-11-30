@@ -45,4 +45,10 @@ class User extends Authenticatable
             'password' => 'hashed',
         ];
     }
+
+    // Relacionamento: Um Usuário TEM MUITOS Resultados de Quiz
+    public function attempts()
+    {
+        return $this->hasMany(QuizAttempt::class);
+    }
 }
